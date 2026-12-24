@@ -12,8 +12,21 @@ echo "Emulator ready: $(adb -s emulator-5554 emu avd name | head -1)"
 
 mkdir -p ci-artifacts
 
+# Start from an empty log so the capture covers the whole run: the app launch,
+# the ANR, and everything before them. The old capture read only the last 800
+# lines, so the trigger was already gone by the time it was saved.
+adb logcat -c
+
+# Record the full log while the tests run, so nothing is lost to a rolling
+# buffer. Stopped in the failure path below and at exit.
+adb logcat -v threadtime > ci-artifacts/logcat-full.txt &
+LOGCAT_PID=$!
+
 npm run test:android
 rc=$?
+
+kill "$LOGCAT_PID" 2>/dev/null
+wait "$LOGCAT_PID" 2>/dev/null
 
 if [ "$rc" -ne 0 ]; then
   echo "Tests failed ($rc); capturing device state into ci-artifacts/"
@@ -22,7 +35,11 @@ if [ "$rc" -ne 0 ]; then
     && adb pull /sdcard/window.xml ci-artifacts/window.xml
   adb shell dumpsys activity activities 2>/dev/null \
     | grep -E "mResumedActivity|topResumedActivity|mFocusedApp" > ci-artifacts/foreground.txt
-  adb logcat -d -t 800 > ci-artifacts/logcat.txt
+  # Anything the device still holds: ANR traces and crash buffers, if present.
+  adb shell ls /data/anr/ > ci-artifacts/anr-list.txt 2>/dev/null
+  adb pull /data/anr/ ci-artifacts/anr/ >/dev/null 2>&1 || true
+  adb logcat -b crash -d > ci-artifacts/logcat-crash.txt 2>/dev/null
+  adb shell dumpsys window windows 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp" > ci-artifacts/focus.txt
 fi
 
 exit "$rc"
