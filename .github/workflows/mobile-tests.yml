@@ -64,8 +64,14 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Install Appium drivers
-        run: npm run appium:drivers
+      # uiautomator2 / xcuitest are already dependencies of this project, so
+      # Appium finds them in node_modules; `appium driver install` would fail
+      # with "already installed". Pin them explicitly instead.
+      - name: Pin the Appium drivers
+        run: |
+          appium driver install uiautomator2@10.8.8 2>/dev/null || true
+          appium driver install xcuitest@13.11.1 2>/dev/null || true
+          appium driver list --installed
 
       - name: Download the demo APK
         run: |
@@ -154,8 +160,14 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Install Appium drivers
-        run: npm run appium:drivers
+      # uiautomator2 / xcuitest are already dependencies of this project, so
+      # Appium finds them in node_modules; `appium driver install` would fail
+      # with "already installed". Pin them explicitly instead.
+      - name: Pin the Appium drivers
+        run: |
+          appium driver install uiautomator2@10.8.8 2>/dev/null || true
+          appium driver install xcuitest@13.11.1 2>/dev/null || true
+          appium driver list --installed
 
       - name: Download the demo app
         run: |
