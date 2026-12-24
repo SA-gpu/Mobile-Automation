@@ -88,18 +88,44 @@ jobs:
       # The emulator itself is started by services/emulator/index.ts inside
       # wdio's onPrepare. On a cold runner that boot can exceed Appium's 20s
       # device-wait, so start one here and let the service detect and reuse it
-      # (it then leaves it running, which this step tears down).
+      # (the service leaves a reused emulator running, which this job tears
+      # down). Every wait below is bounded and asserted: an unbounded
+      # `adb wait-for-device` hangs until the job timeout, and a loop that only
+      # `break`s makes the step pass with no device attached.
       - name: Boot the emulator
         run: |
-          nohup "$ANDROID_HOME/emulator/emulator" -avd ci_api34 \
-            -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
-            > /tmp/emulator.log 2>&1 &
-          "$ANDROID_HOME/platform-tools/adb" wait-for-device
-          for i in $(seq 1 90); do
-            [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          LOG=/tmp/emulator.log
+          fail() {
+            echo "::error::Android emulator failed to boot: $1"
+            "$ADB" devices || true
+            echo "----- $LOG (last 100 lines) -----"
+            tail -n 100 "$LOG" 2>/dev/null || true
+            exit 1
+          }
+
+          "$ANDROID_HOME/emulator/emulator" -avd ci_api34 \
+            -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect > "$LOG" 2>&1 &
+          EMULATOR_PID=$!
+
+          timeout 180 "$ADB" wait-for-device \
+            || fail "adb never saw the device within 180s (exit $?)"
+
+          booted=false
+          for _ in $(seq 1 150); do
+            kill -0 "$EMULATOR_PID" 2>/dev/null \
+              || fail "the emulator process exited early"
+            if [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+              booted=true
+              break
+            fi
             sleep 2
           done
-          "$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed
+          [ "$booted" = "true" ] || fail "sys.boot_completed never became 1 within 300s"
+
+          "$ADB" devices
+          echo "Emulator ready: $("$ADB" -s emulator-5554 emu avd name | head -1)"
 
       - name: Run tests
         env:
