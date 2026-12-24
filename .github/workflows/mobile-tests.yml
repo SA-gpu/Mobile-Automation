@@ -297,13 +297,19 @@ jobs:
         if: ${{ inputs.publish_pages }}
         uses: actions/configure-pages@v6
 
+      # Each attempt gets its own artifact name. Reusing the default
+      # `github-pages` name breaks on a rerun: the deploy action finds every
+      # earlier upload from the same run and refuses to choose between them.
       - name: Package the report for Pages
         if: ${{ inputs.publish_pages }}
         uses: actions/upload-pages-artifact@v5
         with:
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           path: allure-report
 
       - name: Deploy to GitHub Pages
         if: ${{ inputs.publish_pages }}
         id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
