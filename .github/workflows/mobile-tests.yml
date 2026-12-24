@@ -260,13 +260,33 @@ jobs:
           for p in android ios; do
             src="allure-results/allure-results-$p"
             mkdir -p "allure-results/$p"
-            [ -d "$src" ] && cp -R "$src/." "allure-results/$p/"
+            if [ -d "$src" ]; then
+              cp -R "$src/." "allure-results/$p/"
+            fi
+            echo "$p: $(ls "allure-results/$p" | wc -l) result files"
           done
           rm -rf allure-results/allure-results-*
-          find allure-results -maxdepth 1 -type d
+          find allure-results -maxdepth 2 -type f | sed -n '1,5p'
+          total=$(find allure-results -name '*-result.json' | wc -l)
+          echo "Total *-result.json files: $total"
+          if [ "$total" -eq 0 ]; then
+            echo "::error::Allure sees no test results. The artifacts arrived, but nothing that looks like a result was found."
+            exit 1
+          fi
 
+      # A report generated with no results still exits 0 and is ~35 empty
+      # files; assert that it actually contains the tests.
       - name: Generate the report
-        run: npm run report:generate
+        run: |
+          npm run report:generate
+          echo "----- allure-report/summary.json -----"
+          cat allure-report/summary.json
+          total=$(node -e 'console.log(require("./allure-report/summary.json").stats.total)')
+          echo "Tests in report: $total"
+          if [ "$total" -eq 0 ]; then
+            echo "::error::The generated Allure report contains 0 tests, even though results were downloaded."
+            exit 1
+          fi
 
       - name: Upload the report
         uses: actions/upload-artifact@v7
