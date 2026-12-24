@@ -64,14 +64,12 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      # uiautomator2 / xcuitest are already dependencies of this project, so
-      # Appium finds them in node_modules; `appium driver install` would fail
-      # with "already installed". Pin them explicitly instead.
-      - name: Pin the Appium drivers
-        run: |
-          appium driver install uiautomator2@10.8.8 2>/dev/null || true
-          appium driver install xcuitest@13.11.1 2>/dev/null || true
-          appium driver list --installed
+      # uiautomator2 / xcuitest are dependencies of this project, so Appium
+      # resolves them from node_modules; nothing needs installing. (`appium
+      # driver install` actually fails with "already installed", and `appium`
+      # is not on PATH because npm only links direct dependencies' bins.)
+      - name: Check the Appium drivers
+        run: node node_modules/appium/index.js driver list --installed
 
       - name: Download the demo APK
         run: |
@@ -160,14 +158,12 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      # uiautomator2 / xcuitest are already dependencies of this project, so
-      # Appium finds them in node_modules; `appium driver install` would fail
-      # with "already installed". Pin them explicitly instead.
-      - name: Pin the Appium drivers
-        run: |
-          appium driver install uiautomator2@10.8.8 2>/dev/null || true
-          appium driver install xcuitest@13.11.1 2>/dev/null || true
-          appium driver list --installed
+      # uiautomator2 / xcuitest are dependencies of this project, so Appium
+      # resolves them from node_modules; nothing needs installing. (`appium
+      # driver install` actually fails with "already installed", and `appium`
+      # is not on PATH because npm only links direct dependencies' bins.)
+      - name: Check the Appium drivers
+        run: node node_modules/appium/index.js driver list --installed
 
       - name: Download the demo app
         run: |
