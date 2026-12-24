@@ -96,10 +96,7 @@ jobs:
           avd-name: ci_api34
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
           disable-animations: true
-          script: |
-            adb devices
-            echo "Emulator ready: $(adb -s emulator-5554 emu avd name | head -1)"
-            npm run test:android
+          script: sh scripts/ci-android.sh
 
       # The runner action shuts the emulator down itself; this is a backstop
       # for the case where it is killed mid-script.
@@ -116,6 +113,7 @@ jobs:
           path: |
             logs/
             screenshots/
+            ci-artifacts/
             /tmp/emulator.log
           include-hidden-files: true
           if-no-files-found: ignore
@@ -239,38 +237,38 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Download Allure results
-        id: download
+      # Download each platform straight into the directory report:generate
+      # reads. A single combined `pattern:` download is not safe: with exactly
+      # one matching artifact download-artifact extracts it flat into `path`,
+      # with two it creates a subdirectory per artifact, so the layout changes
+      # with the platform input. Naming the artifact removes that ambiguity.
+      # Either may legitimately be absent (platform=android or =ios).
+      - name: Download Android results
+        if: ${{ needs.android.result != 'skipped' }}
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
-          pattern: allure-results-*
-          path: allure-results
-          merge-multiple: false
+          name: allure-results-android
+          path: allure-results/android
 
-      # download-artifact writes <path>/<artifact>/..., so flatten to the dirs
-      # report:generate expects. Allure only warns about a platform dir that is
-      # missing, so a single-platform run still produces a report.
-      - name: Lay the results out for report:generate
+      - name: Download iOS results
+        if: ${{ needs.ios.result != 'skipped' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: allure-results-ios
+          path: allure-results/ios
+
+      - name: Check the results that arrived
         run: |
-          if [ ! -d allure-results ]; then
-            echo "::error::No Allure results were uploaded. A platform job most likely failed before running tests; check its logs."
-            exit 1
-          fi
           for p in android ios; do
-            src="allure-results/allure-results-$p"
             mkdir -p "allure-results/$p"
-            if [ -d "$src" ]; then
-              cp -R "$src/." "allure-results/$p/"
-            fi
-            echo "$p: $(ls "allure-results/$p" | wc -l) result files"
+            echo "$p: $(find "allure-results/$p" -type f | wc -l) files, $(find "allure-results/$p" -name '*-result.json' | wc -l) results"
           done
-          rm -rf allure-results/allure-results-*
-          find allure-results -maxdepth 2 -type f | sed -n '1,5p'
           total=$(find allure-results -name '*-result.json' | wc -l)
           echo "Total *-result.json files: $total"
           if [ "$total" -eq 0 ]; then
-            echo "::error::Allure sees no test results. The artifacts arrived, but nothing that looks like a result was found."
+            echo "::error::No Allure test results arrived. A platform job most likely failed before running tests; check its logs."
             exit 1
           fi
 
