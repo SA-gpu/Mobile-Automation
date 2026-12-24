@@ -513,23 +513,30 @@ npm run report -- --port 4040
 ## CI on GitHub Actions
 
 `.github/workflows/mobile-tests.yml` runs the suite on GitHub-hosted runners —
-Android on `ubuntu-latest` (KVM-accelerated emulator), iOS on `macos-15` (a real
-Xcode and simulator) — then merges both Allure results into one report.
+Android on `ubuntu-latest` (a KVM-accelerated emulator), iOS on `macos-latest`
+(a real Xcode and simulator) — then builds one Allure report from the results.
 
 It is **manual only** (`workflow_dispatch`). On a public repo, a `pull_request`
 trigger would run a stranger's code on your runners, so it isn't wired up.
 
+**Android is the default; iOS is opt-in.** The iOS job needs a macOS runner, and
+on this repo the `macos-15`, `macos-26` and `macos-26-arm64` labels were each
+queued 15+ minutes without ever being assigned one. A default run must not wait
+on a runner that may never arrive, so iOS only runs when you ask for it. Until a
+macOS runner is reliably available, run iOS locally with `npm run test:ios`.
+
 ```bash
-gh workflow run mobile-tests.yml                      # both platforms
-gh workflow run mobile-tests.yml -f platform=android  # one platform
-gh workflow run mobile-tests.yml -f publish_pages=true
+gh workflow run mobile-tests.yml                        # Android only (default)
+gh workflow run mobile-tests.yml -f platform=ios        # iOS only (opt-in)
+gh workflow run mobile-tests.yml -f platform=both       # both (opt-in)
+gh workflow run mobile-tests.yml -f publish_pages=true  # also publish to Pages
 ```
 
 Or run it from the **Actions** tab → *Mobile tests* → **Run workflow**.
 
 | Input | Default | Meaning |
 |---|---|---|
-| `platform` | `both` | `both`, `android` or `ios` |
+| `platform` | `android` | `android`, `ios` or `both`. iOS needs a macOS runner |
 | `publish_pages` | `false` | Also deploy the merged report to GitHub Pages |
 
 **Where the results are.** Every run attaches downloadable artifacts:

@@ -2,15 +2,20 @@ name: Mobile tests
 
 # Manual only. On a public repo, a pull_request trigger would run a stranger's
 # code on GitHub-hosted runners; trigger by hand from the Actions tab or with
-# `gh workflow run mobile-tests.yml [-f platform=android] [-f publish_pages=true]`.
+# `gh workflow run mobile-tests.yml [-f platform=ios|both] [-f publish_pages=true]`.
+#
+# Android is the default. The iOS job needs a macOS runner and is opt-in
+# (platform=ios or both): on this repo the macos-15, macos-26 and
+# macos-26-arm64 labels were each queued for 15+ minutes without ever being
+# assigned a runner, so a default run must not wait on one.
 on:
   workflow_dispatch:
     inputs:
       platform:
-        description: Which platform(s) to run
+        description: Which platform(s) to run. iOS is opt-in (needs a macOS runner).
         type: choice
-        options: [both, android, ios]
-        default: both
+        options: [android, ios, both]
+        default: android
       publish_pages:
         description: Publish the merged Allure report to GitHub Pages
         type: boolean
@@ -129,7 +134,7 @@ jobs:
   ios:
     name: iOS
     if: ${{ inputs.platform != 'android' }}
-    runs-on: macos-26-arm64
+    runs-on: macos-latest
     timeout-minutes: 60
     env:
       PLATFORM: ios
