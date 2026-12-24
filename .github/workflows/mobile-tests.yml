@@ -77,13 +77,25 @@ jobs:
             "https://github.com/webdriverio/native-demo-app/releases/download/${DEMO_APP_TAG}/android.wdio.native.app.${DEMO_APP_TAG}.apk"
           echo "${APK_SHA256}  apps/android.apk" | shasum -a 256 -c -
 
+      # avdmanager and the emulator can disagree about where AVDs live
+      # (ANDROID_AVD_HOME vs ANDROID_SDK_HOME/avd vs $HOME/.android/avd), which
+      # made `avdmanager create` succeed while the emulator reported "Unknown
+      # AVD name". Both tools read ANDROID_AVD_HOME, so pin it at job level and
+      # assert the emulator can actually see the AVD before booting it.
       - name: Create an Android Virtual Device
+        env:
+          ANDROID_AVD_HOME: ${{ github.workspace }}/.android/avd
         run: |
           SDKMANAGER=$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")
           AVDMANAGER=$(command -v avdmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager")
           "$SDKMANAGER" "system-images;android-34;google_apis;x86_64"
           echo no | "$AVDMANAGER" create avd -n ci_api34 \
             -k "system-images;android-34;google_apis;x86_64" --device "pixel_6"
+          echo "----- AVD home: $ANDROID_AVD_HOME -----"
+          ls -la "$ANDROID_AVD_HOME"
+          echo "----- emulator -list-avds -----"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -qx ci_api34
 
       # The emulator itself is started by services/emulator/index.ts inside
       # wdio's onPrepare. On a cold runner that boot can exceed Appium's 20s
