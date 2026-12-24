@@ -1,0 +1,287 @@
+name: Mobile tests
+
+# Manual only. On a public repo, a pull_request trigger would run a stranger's
+# code on GitHub-hosted runners; trigger by hand from the Actions tab or with
+# `gh workflow run mobile-tests.yml [-f platform=android] [-f publish_pages=true]`.
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Which platform(s) to run
+        type: choice
+        options: [both, android, ios]
+        default: both
+      publish_pages:
+        description: Publish the merged Allure report to GitHub Pages
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CI: 'true'
+  # Pinned demo app release. Digests are GitHub's own asset digests, checked on
+  # download so a replaced asset fails loudly instead of running silently.
+  DEMO_APP_TAG: v2.2.0
+  APK_SHA256: fe1d605ce099c73d93f33e5cbcb0df0bea437ce57aaaaf156b3b0fa1ca54931d
+  IOS_ZIP_SHA256: 84c7efda441f7a8ed37bb1527bae357de8a44a16f878996d52bdfd9d58a8c66a
+
+jobs:
+  android:
+    name: Android
+    if: ${{ inputs.platform != 'ios' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PLATFORM: android
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          # package-lock.json is deliberately not committed, so there is
+          # nothing for setup-node's npm cache to key on.
+          package-manager-cache: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install Appium drivers
+        run: npm run appium:drivers
+
+      - name: Download the demo APK
+        run: |
+          curl -fsSL -o apps/android.apk \
+            "https://github.com/webdriverio/native-demo-app/releases/download/${DEMO_APP_TAG}/android.wdio.native.app.${DEMO_APP_TAG}.apk"
+          echo "${APK_SHA256}  apps/android.apk" | shasum -a 256 -c -
+
+      - name: Create an Android Virtual Device
+        run: |
+          SDKMANAGER=$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")
+          AVDMANAGER=$(command -v avdmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager")
+          "$SDKMANAGER" "system-images;android-34;google_apis;x86_64"
+          echo no | "$AVDMANAGER" create avd -n ci_api34 \
+            -k "system-images;android-34;google_apis;x86_64" --device "pixel_6"
+
+      # The emulator itself is started by services/emulator/index.ts inside
+      # wdio's onPrepare. On a cold runner that boot can exceed Appium's 20s
+      # device-wait, so start one here and let the service detect and reuse it
+      # (it then leaves it running, which this step tears down).
+      - name: Boot the emulator
+        run: |
+          nohup "$ANDROID_HOME/emulator/emulator" -avd ci_api34 \
+            -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
+            > /tmp/emulator.log 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          for i in $(seq 1 90); do
+            [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+            sleep 2
+          done
+          "$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed
+
+      - name: Run tests
+        env:
+          ANDROID_VERSION: '14'
+          ANDROID_DEVICE: ci_api34
+        run: npm run test:android
+
+      - name: Stop the emulator
+        if: always()
+        run: |
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 emu kill || true
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: diagnostics-android
+          path: |
+            logs/
+            screenshots/
+            /tmp/emulator.log
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+      - name: Upload Allure results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: allure-results-android
+          path: allure-results/android
+          if-no-files-found: ignore
+
+  ios:
+    name: iOS
+    if: ${{ inputs.platform != 'android' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      PLATFORM: ios
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          # package-lock.json is deliberately not committed, so there is
+          # nothing for setup-node's npm cache to key on.
+          package-manager-cache: false
+
+      - name: Point the toolchain at the Xcode in DEVELOPER_DIR
+        run: |
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun simctl list runtimes
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install Appium drivers
+        run: npm run appium:drivers
+
+      - name: Download the demo app
+        run: |
+          curl -fsSL -o /tmp/ios.zip \
+            "https://github.com/webdriverio/native-demo-app/releases/download/${DEMO_APP_TAG}/ios.simulator.wdio.native.app.${DEMO_APP_TAG}.zip"
+          echo "${IOS_ZIP_SHA256}  /tmp/ios.zip" | shasum -a 256 -c -
+          rm -rf apps/ios.app
+          unzip -q /tmp/ios.zip -d apps
+          mv apps/wdiodemoapp.app apps/ios.app
+
+      # The runner image's simulator names change with every Xcode release, so
+      # derive them instead of hardcoding. Validated locally against Xcode 27.3.
+      - name: Choose a simulator
+        run: |
+          RUNTIME=$(xcrun simctl list runtimes -j \
+            | jq -r '[.runtimes[] | select(.platform=="iOS" and .isAvailable) | .version]
+                     | sort_by(split(".") | map(tonumber)) | last')
+          KEY="iOS-$(echo "$RUNTIME" | tr '.' '-')"
+          DEVICE=$(xcrun simctl list devices available -j \
+            | jq -r --arg k "$KEY" '[.devices | to_entries[]
+                     | select(.key | endswith($k)) | .value[]
+                     | select(.isAvailable) | select(.name | startswith("iPhone")) | .name] | .[0]')
+          test -n "$DEVICE"
+          echo "Using $DEVICE on iOS $RUNTIME"
+          echo "IOS_DEVICE=$DEVICE" >> "$GITHUB_ENV"
+          echo "IOS_VERSION=$RUNTIME" >> "$GITHUB_ENV"
+
+      - name: Run tests
+        run: npm run test:ios
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: diagnostics-ios
+          path: |
+            logs/
+            screenshots/
+            ~/Library/Logs/WebDriverAgent
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+      - name: Upload Allure results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: allure-results-ios
+          path: allure-results/ios
+          if-no-files-found: ignore
+
+  report:
+    name: Allure report
+    needs: [android, ios]
+    # Generated whenever at least one platform ran.
+    if: ${{ always() && !cancelled() && (needs.android.result != 'skipped' || needs.ios.result != 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          # package-lock.json is deliberately not committed, so there is
+          # nothing for setup-node's npm cache to key on.
+          package-manager-cache: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Download Allure results
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: allure-results-*
+          path: allure-results
+          merge-multiple: false
+
+      # download-artifact writes <path>/<artifact>/..., so flatten to the dirs
+      # report:generate expects. Allure only warns about a platform dir that is
+      # missing, so a single-platform run still produces a report.
+      - name: Lay the results out for report:generate
+        run: |
+          if [ ! -d allure-results ]; then
+            echo "::error::No Allure results were uploaded. A platform job most likely failed before running tests; check its logs."
+            exit 1
+          fi
+          for p in android ios; do
+            src="allure-results/allure-results-$p"
+            mkdir -p "allure-results/$p"
+            [ -d "$src" ] && cp -R "$src/." "allure-results/$p/"
+          done
+          rm -rf allure-results/allure-results-*
+          find allure-results -maxdepth 1 -type d
+
+      - name: Generate the report
+        run: npm run report:generate
+
+      - name: Upload the report
+        uses: actions/upload-artifact@v7
+        with:
+          name: allure-report
+          path: allure-report
+          if-no-files-found: error
+
+      - name: Configure GitHub Pages
+        if: ${{ inputs.publish_pages }}
+        uses: actions/configure-pages@v6
+
+      - name: Package the report for Pages
+        if: ${{ inputs.publish_pages }}
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: allure-report
+
+      - name: Deploy to GitHub Pages
+        if: ${{ inputs.publish_pages }}
+        id: deployment
+        uses: actions/deploy-pages@v5

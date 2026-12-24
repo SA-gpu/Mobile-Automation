@@ -14,6 +14,7 @@ One test codebase, two platforms: Android and iOS.
 - [Gestures](#gestures)
 - [Screenshots on failure](#screenshots-on-failure)
 - [Allure report](#allure-report)
+- [CI on GitHub Actions](#ci-on-github-actions)
 - [Troubleshooting](#troubleshooting)
 
 ## Architecture
@@ -508,6 +509,56 @@ npm run report -- --port 4040
 
 `./scripts/allure.sh open allure-report --port 4040` works too. Note that
 `allure open` serves a *generated* report, not raw results.
+
+## CI on GitHub Actions
+
+`.github/workflows/mobile-tests.yml` runs the suite on GitHub-hosted runners —
+Android on `ubuntu-latest` (KVM-accelerated emulator), iOS on `macos-15` (a real
+Xcode and simulator) — then merges both Allure results into one report.
+
+It is **manual only** (`workflow_dispatch`). On a public repo, a `pull_request`
+trigger would run a stranger's code on your runners, so it isn't wired up.
+
+```bash
+gh workflow run mobile-tests.yml                      # both platforms
+gh workflow run mobile-tests.yml -f platform=android  # one platform
+gh workflow run mobile-tests.yml -f publish_pages=true
+```
+
+Or run it from the **Actions** tab → *Mobile tests* → **Run workflow**.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `platform` | `both` | `both`, `android` or `ios` |
+| `publish_pages` | `false` | Also deploy the merged report to GitHub Pages |
+
+**Where the results are.** Every run attaches downloadable artifacts:
+`allure-report` (the generated HTML report — open its `index.html`), the raw
+`allure-results-android` / `-ios`, and `diagnostics-*` (logs, screenshots, the
+emulator log, WDA logs).
+
+**Publishing the report to Pages** is opt-in per run. A Pages site only becomes
+reachable once it has been enabled **once** for the repo (Settings → Pages →
+Source: *GitHub Actions*). The first run with `publish_pages=true` is what
+enables it if you pick that in Settings; until then the deploy step fails while
+the artifact is still available.
+
+How the CI run differs from a local one, and why:
+
+- **The demo app is downloaded and checksum-verified** per run (`apps/` is
+  git-ignored and the binaries are too big for the repo). `DEMO_APP_TAG` and the
+  two `*_SHA256` values in the workflow pin the release.
+- **The emulator is booted by the workflow, not by `services/emulator`.** On a
+  cold runner the first boot can outlive Appium's 20s device wait, so the
+  workflow starts the AVD and lets the service *reuse* it. The service then
+  leaves it running, and a final step stops it.
+- **The simulator is discovered, not hardcoded.** Simulator names change with
+  each Xcode release, so the workflow picks the newest available iOS runtime and
+  the first available iPhone on it, then sets `IOS_DEVICE` / `IOS_VERSION`.
+- **`package-lock.json` is not committed**, so there is no npm cache to restore;
+  `npm install` resolves fresh each run. If CI ever pulls a version that breaks,
+  commit a lockfile built against public npm and switch `npm install` to
+  `npm ci`.
 
 ## Troubleshooting
 
