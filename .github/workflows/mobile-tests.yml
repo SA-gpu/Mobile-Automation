@@ -77,74 +77,32 @@ jobs:
             "https://github.com/webdriverio/native-demo-app/releases/download/${DEMO_APP_TAG}/android.wdio.native.app.${DEMO_APP_TAG}.apk"
           echo "${APK_SHA256}  apps/android.apk" | shasum -a 256 -c -
 
-      # avdmanager and the emulator can disagree about where AVDs live
-      # (ANDROID_AVD_HOME vs ANDROID_SDK_HOME/avd vs $HOME/.android/avd), which
-      # made `avdmanager create` succeed while the emulator reported "Unknown
-      # AVD name". Both tools read ANDROID_AVD_HOME, so pin it at job level and
-      # assert the emulator can actually see the AVD before booting it.
-      - name: Create an Android Virtual Device
-        env:
-          ANDROID_AVD_HOME: ${{ github.workspace }}/.android/avd
-        run: |
-          SDKMANAGER=$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")
-          AVDMANAGER=$(command -v avdmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager")
-          "$SDKMANAGER" "system-images;android-34;google_apis;x86_64"
-          echo no | "$AVDMANAGER" create avd -n ci_api34 \
-            -k "system-images;android-34;google_apis;x86_64" --device "pixel_6"
-          echo "----- AVD home: $ANDROID_AVD_HOME -----"
-          ls -la "$ANDROID_AVD_HOME"
-          echo "----- emulator -list-avds -----"
-          "$ANDROID_HOME/emulator/emulator" -list-avds
-          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -qx ci_api34
+      # Booted by reactivecircus/android-emulator-runner, whose whole job is
+      # knowing where a hosted runner puts AVDs and how to wait for one to be
+      # ready. A hand-rolled `avdmanager create` here put the AVD somewhere the
+      # emulator could not see ("Unknown AVD name"). The step it wraps runs the
+      # tests while the emulator is up.
+      #
+      # The emulator is already up when wdio's onPrepare runs, so
+      # services/emulator detects and reuses it (and leaves it running, which
+      # the action tears down).
+      - name: Run tests on the emulator
+        uses: reactivecircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          avd-name: ci_api34
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
+          disable-animations: true
+          script: |
+            adb devices
+            echo "Emulator ready: $(adb -s emulator-5554 emu avd name | head -1)"
+            npm run test:android
 
-      # The emulator itself is started by services/emulator/index.ts inside
-      # wdio's onPrepare. On a cold runner that boot can exceed Appium's 20s
-      # device-wait, so start one here and let the service detect and reuse it
-      # (the service leaves a reused emulator running, which this job tears
-      # down). Every wait below is bounded and asserted: an unbounded
-      # `adb wait-for-device` hangs until the job timeout, and a loop that only
-      # `break`s makes the step pass with no device attached.
-      - name: Boot the emulator
-        run: |
-          ADB="$ANDROID_HOME/platform-tools/adb"
-          LOG=/tmp/emulator.log
-          fail() {
-            echo "::error::Android emulator failed to boot: $1"
-            "$ADB" devices || true
-            echo "----- $LOG (last 100 lines) -----"
-            tail -n 100 "$LOG" 2>/dev/null || true
-            exit 1
-          }
-
-          "$ANDROID_HOME/emulator/emulator" -avd ci_api34 \
-            -no-window -no-audio -no-boot-anim -no-snapshot \
-            -gpu swiftshader_indirect > "$LOG" 2>&1 &
-          EMULATOR_PID=$!
-
-          timeout 180 "$ADB" wait-for-device \
-            || fail "adb never saw the device within 180s (exit $?)"
-
-          booted=false
-          for _ in $(seq 1 150); do
-            kill -0 "$EMULATOR_PID" 2>/dev/null \
-              || fail "the emulator process exited early"
-            if [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
-              booted=true
-              break
-            fi
-            sleep 2
-          done
-          [ "$booted" = "true" ] || fail "sys.boot_completed never became 1 within 300s"
-
-          "$ADB" devices
-          echo "Emulator ready: $("$ADB" -s emulator-5554 emu avd name | head -1)"
-
-      - name: Run tests
-        env:
-          ANDROID_VERSION: '14'
-          ANDROID_DEVICE: ci_api34
-        run: npm run test:android
-
+      # The runner action shuts the emulator down itself; this is a backstop
+      # for the case where it is killed mid-script.
       - name: Stop the emulator
         if: always()
         run: |
