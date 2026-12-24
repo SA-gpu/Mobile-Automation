@@ -1,0 +1,20 @@
+node_modules/
+logs/
+screenshots/
+allure-results/
+allure-report/
+apps/*
+!apps/.gitkeep
+.env
+*.log
+
+.claude/
+
+# macOS
+.DS_Store
+
+# Local agent/permission settings (machine-specific paths, approved commands)
+.claude/settings.local.json
+
+# Lockfile intentionally not committed
+package-lock.json
